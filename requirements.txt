@@ -1,0 +1,2 @@
+
+# MiniRedis uses Python standard-library modules only.
