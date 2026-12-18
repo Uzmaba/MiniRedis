@@ -1,0 +1,155 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MiniRedis Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand">
+            <span class="brand-icon">M</span>
+            <div>
+                <h2>MiniRedis</h2>
+                <small>Database Console</small>
+            </div>
+        </div>
+
+        <nav>
+            <a class="nav-link active" href="#overview">◈ &nbsp; Overview</a>
+            <a class="nav-link" href="#keys-section">▤ &nbsp; Key Manager</a>
+            <a class="nav-link" href="#console-section">⌘ &nbsp; Command Console</a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <span class="status-dot"></span>
+            <span>Local instance</span>
+            <small>v1.0</small>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">DATABASE MANAGEMENT</p>
+                <h1>Dashboard</h1>
+            </div>
+            <div class="connection">
+                <span class="status-dot"></span>
+                <span id="connection-status">Connecting...</span>
+            </div>
+        </header>
+
+        <section id="overview">
+            <div class="welcome">
+                <div>
+                    <p class="eyebrow">WELCOME TO MINIR​EDIS</p>
+                    <h2>Your data, in memory.</h2>
+                    <p>Manage your keys and monitor your database in one place.</p>
+                </div>
+                <div class="welcome-symbol">M</div>
+            </div>
+
+            <div class="stats">
+                <div class="stat-card">
+                    <span>Total Keys</span>
+                    <h2 id="total-keys">0</h2>
+                    <small>Stored in memory</small>
+                </div>
+                <div class="stat-card">
+                    <span>Database Engine</span>
+                    <h2>MiniRedis</h2>
+                    <small>Python key-value store</small>
+                </div>
+                <div class="stat-card">
+                    <span>Server Status</span>
+                    <h2 class="online" id="server-status">Online</h2>
+                    <small>TCP port 6380</small>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel" id="keys-section">
+            <div class="panel-heading">
+                <div>
+                    <p class="eyebrow">STORAGE MANAGEMENT</p>
+                    <h2>Key Manager</h2>
+                </div>
+                <button class="primary-btn" onclick="openAddForm()">+ Add Key</button>
+            </div>
+
+            <div id="key-form" class="key-form hidden">
+                <h3>Add a key-value pair</h3>
+                <div class="form-grid">
+                    <input id="key-input" placeholder="Key name">
+                    <input id="value-input" placeholder="Value">
+                    <input id="ttl-input" type="number" min="1" placeholder="TTL seconds (optional)">
+                </div>
+                <div class="form-actions">
+                    <button class="primary-btn" onclick="saveKey()">Save Key</button>
+                    <button class="secondary-btn" onclick="closeAddForm()">Cancel</button>
+                </div>
+            </div>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>KEY</th>
+                            <th>VALUE</th>
+                            <th>TTL</th>
+                            <th>ACTIONS</th>
+                        </tr>
+                    </thead>
+                    <tbody id="keys-table">
+                        <tr>
+                            <td colspan="4" class="empty">Loading keys...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="panel console-panel" id="console-section">
+            <div class="panel-heading">
+                <div>
+                    <p class="eyebrow">INTERACTIVE TERMINAL</p>
+                    <h2>Command Console</h2>
+                </div>
+                <span class="terminal-label">MINIREDIS CLI</span>
+            </div>
+
+            <div class="terminal">
+                <div class="terminal-top">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                    <small>miniredis@localhost</small>
+                </div>
+
+                <div id="console-output" class="console-output">
+                    <p>Welcome to MiniRedis Console.</p>
+                    <p>Try PING, SET, GET, KEYS or INFO.</p>
+                </div>
+
+                <div class="command-input">
+                    <span>miniredis&gt;</span>
+                    <input id="command-input" placeholder="Enter a command..." autocomplete="off">
+                    <button onclick="runCommand()">Run</button>
+                </div>
+            </div>
+        </section>
+
+        <footer>
+            MiniRedis · Built with Python, Flask and TCP Socket Programming
+        </footer>
+    </main>
+</div>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
