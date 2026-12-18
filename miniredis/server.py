@@ -1,9 +1,9 @@
 
-import json
 import socketserver
 
 from miniredis.commands import CommandProcessor
 from miniredis.storage import Storage
+from miniredis.protocol import read_command, encode_response
 
 
 class MiniRedisHandler(socketserver.StreamRequestHandler):
@@ -14,26 +14,21 @@ class MiniRedisHandler(socketserver.StreamRequestHandler):
         print(f"Client connected: {self.client_address}")
 
         while True:
-            line = self.rfile.readline()
-
-            if not line:
-                break
-
             try:
-                command = line.decode("utf-8").strip()
+                command = read_command(self.rfile)
+
+                if command is None:
+                    break
+
                 result = processor.execute(command)
 
-                response = json.dumps(result) + "\n"
-
-                self.wfile.write(response.encode("utf-8"))
+                self.wfile.write(encode_response(result))
                 self.wfile.flush()
 
             except Exception as error:
-                response = json.dumps({
-                    "error": str(error)
-                }) + "\n"
-
-                self.wfile.write(response.encode("utf-8"))
+                self.wfile.write(
+                    encode_response({"error": str(error)})
+                )
                 self.wfile.flush()
 
         print(f"Client disconnected: {self.client_address}")
@@ -47,17 +42,19 @@ class MiniRedisServer:
 
         self.processor = CommandProcessor(self.storage)
 
-        self.server = socketserver.ThreadingTCPServer(
+        class ThreadedServer(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+
+        self.server = ThreadedServer(
             (host, port),
             MiniRedisHandler
         )
 
         self.server.processor = self.processor
         self.server.daemon_threads = True
-        self.server.allow_reuse_address = True
 
     def start(self):
-        print("MiniRedis server started!")
+        print("MiniRedis RESP server started!")
         print("Listening on port 6380...")
 
         try:
