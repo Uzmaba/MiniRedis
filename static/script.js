@@ -1,9 +1,13 @@
 
 const API = "/api";
 
-async function apiRequest(url, options = {}) {
-    const response = await fetch(API + url, {
-        headers: { "Content-Type": "application/json" },
+let editingKey = null;
+
+async function apiRequest(endpoint, options = {}) {
+    const response = await fetch(API + endpoint, {
+        headers: {
+            "Content-Type": "application/json"
+        },
         ...options
     });
 
@@ -16,205 +20,164 @@ async function apiRequest(url, options = {}) {
     return data;
 }
 
-function showMessage(message, isError = false) {
-    const output = document.getElementById("console-output");
-    const line = document.createElement("p");
-
-    line.textContent = message;
-    line.style.color = isError ? "#ff777f" : "#39d98a";
-
-    output.appendChild(line);
-    output.scrollTop = output.scrollHeight;
+function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
 }
 
-async function refreshDashboard() {
+function formatUptime(seconds) {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+
+    return `${days}d ${hours}h ${minutes}m ${secs}s`;
+}
+
+async function loadStats() {
     try {
-        const status = await apiRequest("/status");
+        const data = await apiRequest("/stats");
 
-        document.getElementById("connection-status").textContent = "Connected";
-        document.getElementById("server-status").textContent = status.status;
-        document.getElementById("total-keys").textContent = status.keys;
+        document.getElementById("totalKeys").textContent = data.keys;
+        document.getElementById("totalCommands").textContent =
+            data.commands_processed;
 
-        await loadKeys();
+        document.getElementById("memoryUsage").textContent =
+            formatBytes(data.memory_estimate_bytes);
+
+        document.getElementById("uptime").textContent =
+            formatUptime(data.uptime_seconds);
+
     } catch (error) {
-        document.getElementById("connection-status").textContent = "Disconnected";
-        document.getElementById("server-status").textContent = "Offline";
+        console.error("Stats error:", error);
     }
 }
 
 async function loadKeys() {
-    const table = document.getElementById("keys-table");
-    const keys = await apiRequest("/keys");
+    try {
+        const search = document.getElementById("searchInput").value;
 
-    document.getElementById("total-keys").textContent = keys.length;
-    table.replaceChildren();
+        const data = await apiRequest(
+            "/keys?search=" + encodeURIComponent(search)
+        );
 
-    if (keys.length === 0) {
-        const row = document.createElement("tr");
-        const cell = document.createElement("td");
-        cell.colSpan = 4;
-        cell.className = "empty";
-        cell.textContent = "No keys found. Add your first key!";
-        row.appendChild(cell);
-        table.appendChild(row);
-        return;
-    }
+        const table = document.getElementById("keysTable");
+        table.replaceChildren();
 
-    keys.forEach(item => {
-        const row = document.createElement("tr");
-
-        const keyCell = document.createElement("td");
-        keyCell.className = "key-name";
-        keyCell.textContent = item.key;
-
-        const valueCell = document.createElement("td");
-        valueCell.className = "value-cell";
-        valueCell.textContent = item.value ?? "null";
-
-        const ttlCell = document.createElement("td");
-
-        if (item.ttl === -1) {
-            ttlCell.textContent = "No expiry";
-        } else {
-            const badge = document.createElement("span");
-            badge.className = "ttl-badge";
-            badge.textContent = item.ttl + " sec";
-            ttlCell.appendChild(badge);
+        if (!data.length) {
+            const row = table.insertRow();
+            const cell = row.insertCell();
+            cell.colSpan = 5;
+            cell.textContent = "No keys found.";
+            return;
         }
 
-        const actionCell = document.createElement("td");
+        data.forEach(item => {
+            const row = table.insertRow();
 
-        const editButton = document.createElement("button");
-        editButton.className = "action-btn edit-btn";
-        editButton.textContent = "Edit";
-        editButton.addEventListener("click", () => editKey(item));
+            const keyCell = row.insertCell();
+            keyCell.textContent = item.key;
 
-        const expireButton = document.createElement("button");
-        expireButton.className = "action-btn edit-btn";
-        expireButton.textContent = "Set TTL";
-        expireButton.addEventListener("click", () => setKeyTTL(item.key));
+            const valueCell = row.insertCell();
+            valueCell.textContent = item.value;
 
-        const persistButton = document.createElement("button");
-        persistButton.className = "action-btn edit-btn";
-        persistButton.textContent = "Persist";
-        persistButton.disabled = item.ttl === -1;
-        persistButton.addEventListener("click", () => persistKey(item.key));
+            const typeCell = row.insertCell();
+            typeCell.textContent = item.type;
 
-        const deleteButton = document.createElement("button");
-        deleteButton.className = "action-btn";
-        deleteButton.textContent = "Delete";
-        deleteButton.addEventListener("click", () => deleteKey(item.key));
+            const ttlCell = row.insertCell();
+            ttlCell.textContent =
+                item.ttl === -1 ? "No expiry" :
+                item.ttl === -2 ? "Expired" :
+                item.ttl + "s";
 
-        actionCell.append(editButton, expireButton, persistButton, deleteButton);
-        row.append(keyCell, valueCell, ttlCell, actionCell);
-        table.appendChild(row);
-    });
+            const actionsCell = row.insertCell();
+            const group = document.createElement("div");
+            group.className = "action-group";
+
+            const edit = document.createElement("button");
+            edit.textContent = "Edit";
+            edit.onclick = () => editKey(item.key, item.value);
+
+            const expire = document.createElement("button");
+            expire.textContent = "TTL";
+            expire.onclick = () => setTTL(item.key);
+
+            const persist = document.createElement("button");
+            persist.textContent = "Persist";
+            persist.onclick = () => persistKey(item.key);
+
+            const remove = document.createElement("button");
+            remove.textContent = "Delete";
+            remove.className = "delete-btn";
+            remove.onclick = () => deleteKey(item.key);
+
+            group.append(edit, expire, persist, remove);
+            actionsCell.appendChild(group);
+        });
+
+    } catch (error) {
+        console.error("Key loading error:", error);
+    }
 }
 
 function openAddForm() {
-    document.getElementById("key-form").classList.remove("hidden");
+    editingKey = null;
+
+    document.getElementById("modalTitle").textContent = "Add New Key";
+    document.getElementById("keyName").value = "";
+    document.getElementById("keyValue").value = "";
+    document.getElementById("keyTTL").value = "";
+    document.getElementById("keyName").disabled = false;
+
+    document.getElementById("keyModal").style.display = "flex";
 }
 
-function closeAddForm() {
-    document.getElementById("key-form").classList.add("hidden");
+function editKey(key, value) {
+    editingKey = key;
+
+    document.getElementById("modalTitle").textContent = "Edit Key";
+    document.getElementById("keyName").value = key;
+    document.getElementById("keyValue").value = value;
+    document.getElementById("keyTTL").value = "";
+    document.getElementById("keyName").disabled = true;
+
+    document.getElementById("keyModal").style.display = "flex";
+}
+
+function closeModal() {
+    document.getElementById("keyModal").style.display = "none";
 }
 
 async function saveKey() {
-    const key = document.getElementById("key-input").value.trim();
-    const value = document.getElementById("value-input").value;
-    const ttl = document.getElementById("ttl-input").value;
+    const key = document.getElementById("keyName").value.trim();
+    const value = document.getElementById("keyValue").value;
+    const ttl = document.getElementById("keyTTL").value;
 
-    if (!key || !value.trim()) {
-        alert("Please enter both a key and a value.");
-        return;
-    }
-
-    if (ttl && (!Number.isInteger(Number(ttl)) || Number(ttl) <= 0)) {
-        alert("TTL must be a positive whole number.");
+    if (!key) {
+        alert("Please enter a key.");
         return;
     }
 
     try {
-        const data = await apiRequest("/keys", {
-            method: "POST",
-            body: JSON.stringify({ key, value, ttl: ttl || null })
-        });
-
-        showMessage(data.message);
-
-        document.getElementById("key-input").value = "";
-        document.getElementById("value-input").value = "";
-        document.getElementById("ttl-input").value = "";
-
-        closeAddForm();
-        await refreshDashboard();
-    } catch (error) {
-        alert(error.message);
-    }
-}
-
-async function editKey(item) {
-    const value = prompt("Enter the new value:", item.value);
-
-    if (value === null) return;
-
-    if (!value.trim()) {
-        alert("Value cannot be empty.");
-        return;
-    }
-
-    try {
-        const data = await apiRequest("/keys", {
-            method: "POST",
-            body: JSON.stringify({
-                key: item.key,
-                value: value,
-                ttl: null
-            })
-        });
-
-        showMessage(data.message);
-        await refreshDashboard();
-    } catch (error) {
-        alert(error.message);
-    }
-}
-
-async function setKeyTTL(key) {
-    const seconds = prompt("Enter expiration time in seconds:");
-
-    if (seconds === null) return;
-
-    if (!/^\d+$/.test(seconds) || Number(seconds) <= 0) {
-        alert("Enter a positive whole number.");
-        return;
-    }
-
-    try {
-        const data = await apiRequest(
-            "/keys/" + encodeURIComponent(key) + "/expire",
-            {
+        if (editingKey !== null) {
+            await apiRequest(
+                "/keys/" + encodeURIComponent(editingKey),
+                {
+                    method: "PUT",
+                    body: JSON.stringify({ value })
+                }
+            );
+        } else {
+            await apiRequest("/keys", {
                 method: "POST",
-                body: JSON.stringify({ seconds: Number(seconds) })
-            }
-        );
+                body: JSON.stringify({ key, value, ttl })
+            });
+        }
 
-        showMessage(data.message);
+        closeModal();
         await refreshDashboard();
-    } catch (error) {
-        alert(error.message);
-    }
-}
 
-async function persistKey(key) {
-    try {
-        const data = await apiRequest(
-            "/keys/" + encodeURIComponent(key) + "/persist",
-            { method: "POST" }
-        );
-
-        showMessage(data.message);
-        await refreshDashboard();
     } catch (error) {
         alert(error.message);
     }
@@ -224,25 +187,60 @@ async function deleteKey(key) {
     if (!confirm(`Delete key "${key}"?`)) return;
 
     try {
-        const data = await apiRequest(
-            "/keys/" + encodeURIComponent(key),
-            { method: "DELETE" }
-        );
+        await apiRequest("/keys/" + encodeURIComponent(key), {
+            method: "DELETE"
+        });
 
-        showMessage(data.message);
         await refreshDashboard();
+
     } catch (error) {
         alert(error.message);
     }
 }
 
-async function runCommand() {
-    const input = document.getElementById("command-input");
+async function setTTL(key) {
+    const seconds = prompt("Enter expiration time in seconds:");
+
+    if (seconds === null) return;
+
+    try {
+        await apiRequest(
+            "/keys/" + encodeURIComponent(key) + "/expire",
+            {
+                method: "POST",
+                body: JSON.stringify({ seconds })
+            }
+        );
+
+        await refreshDashboard();
+
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+async function persistKey(key) {
+    try {
+        const result = await apiRequest(
+            "/keys/" + encodeURIComponent(key) + "/persist",
+            { method: "POST" }
+        );
+
+        alert(result.success ? "Expiration removed." : "Key has no expiration.");
+        await refreshDashboard();
+
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+async function executeCommand() {
+    const input = document.getElementById("commandInput");
     const command = input.value.trim();
 
     if (!command) return;
 
-    showMessage("miniredis> " + command);
+    const output = document.getElementById("consoleOutput");
 
     try {
         const data = await apiRequest("/command", {
@@ -250,17 +248,64 @@ async function runCommand() {
             body: JSON.stringify({ command })
         });
 
-        showMessage(JSON.stringify(data.result));
+        const entry = document.createElement("p");
+        entry.textContent = `MiniRedis> ${command}\n${JSON.stringify(data.result)}`;
+        output.appendChild(entry);
+
         input.value = "";
+        output.scrollTop = output.scrollHeight;
+
         await refreshDashboard();
+        await loadHistory();
+
     } catch (error) {
-        showMessage("Error: " + error.message, true);
+        alert(error.message);
     }
 }
 
-document.getElementById("command-input").addEventListener("keydown", event => {
-    if (event.key === "Enter") runCommand();
-});
+async function loadHistory() {
+    try {
+        const data = await apiRequest("/history");
+        const container = document.getElementById("historyList");
 
-refreshDashboard();
-setInterval(refreshDashboard, 5000);
+        container.replaceChildren();
+
+        if (!data.length) {
+            container.textContent = "No command history yet.";
+            return;
+        }
+
+        data.forEach(item => {
+            const element = document.createElement("div");
+            element.className = "history-item";
+            element.textContent =
+                `${item.command} → ${JSON.stringify(item.result)}`;
+
+            container.appendChild(element);
+        });
+
+    } catch (error) {
+        console.error("History error:", error);
+    }
+}
+
+async function saveDatabase() {
+    try {
+        const data = await apiRequest("/save", { method: "POST" });
+        alert(data.message);
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+async function refreshDashboard() {
+    await Promise.all([
+        loadStats(),
+        loadKeys()
+    ]);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    refreshDashboard();
+    loadHistory();
+});

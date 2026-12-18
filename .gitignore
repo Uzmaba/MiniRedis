@@ -1,8 +1,10 @@
 
 __pycache__/
 *.py[cod]
+.pytest_cache/
 .venv/
 venv/
-.pytest_cache/
+env/
+.env
 miniredis_data.json
-miniredis_data.json.tmp
+*.tmp

@@ -1,71 +1,131 @@
 
-def encode_response(value):
-    """Convert Python values into RESP format."""
+class Protocol:
+    """
+    Simplified RESP2-inspired protocol implementation.
 
-    if value is None:
-        return b"$-1\r\n"
+    Supported response types:
+    + Simple strings
+    - Errors
+    : Integers
+    $ Bulk strings
+    * Arrays
+    """
 
-    if isinstance(value, int):
-        return f":{value}\r\n".encode()
+    @staticmethod
+    def encode(response):
+        if isinstance(response, dict) and "error" in response:
+            message = str(response["error"])
+            return f"-{message}\r\n".encode("utf-8")
 
-    if isinstance(value, str):
-        encoded = value.encode("utf-8")
-        return f"${len(encoded)}\r\n".encode() + encoded + b"\r\n"
+        if response is None:
+            return b"$-1\r\n"
 
-    if isinstance(value, list):
-        response = f"*{len(value)}\r\n".encode()
+        if isinstance(response, bool):
+            return f":{int(response)}\r\n".encode("utf-8")
 
-        for item in value:
-            response += encode_response(item)
+        if isinstance(response, int):
+            return f":{response}\r\n".encode("utf-8")
 
-        return response
+        if isinstance(response, list):
+            encoded = f"*{len(response)}\r\n".encode("utf-8")
 
-    if isinstance(value, dict):
-        import json
-        value = json.dumps(value)
+            for item in response:
+                encoded += Protocol.encode(item)
 
-        return encode_response(value)
+            return encoded
 
-    return encode_response(str(value))
+        if isinstance(response, str):
+            data = response.encode("utf-8")
+            return (
+                f"${len(data)}\r\n".encode("utf-8")
+                + data
+                + b"\r\n"
+            )
 
+        if isinstance(response, float):
+            return Protocol.encode(str(response))
 
-import shlex
+        if isinstance(response, dict):
+            return Protocol.encode(str(response))
 
+        return Protocol.encode(str(response))
 
-def read_command(reader):
-    """Read and decode a RESP command from a network stream."""
+    @staticmethod
+    def decode(data):
+        """
+        Decode one RESP-style response from bytes.
+        Returns the decoded value and remaining bytes.
+        """
 
-    line = reader.readline()
+        if not data:
+            raise ValueError("Empty protocol data")
 
-    if not line:
-        return None
+        marker = data[:1]
 
-    # Check whether this is a RESP array.
-    if not line.startswith(b"*"):
-        return line.decode("utf-8").strip()
+        if marker in (b"+", b"-", b":"):
+            end = data.find(b"\r\n")
 
-    count = int(line[1:].strip())
+            if end == -1:
+                raise ValueError("Incomplete protocol response")
 
-    arguments = []
+            value = data[1:end].decode("utf-8")
+            remaining = data[end + 2:]
 
-    for _ in range(count):
-        # Read the bulk string header.
-        header = reader.readline()
+            if marker == b":":
+                return int(value), remaining
 
-        if not header.startswith(b"$"):
-            raise ValueError("Invalid RESP bulk string")
+            if marker == b"-":
+                return {"error": value}, remaining
 
-        length = int(header[1:].strip())
+            return value, remaining
 
-        # Read the actual argument.
-        data = reader.read(length)
+        if marker == b"$":
+            end = data.find(b"\r\n")
 
-        # Consume the trailing CRLF.
-        ending = reader.read(2)
+            if end == -1:
+                raise ValueError("Incomplete bulk string")
 
-        if len(data) != length or ending != b"\r\n":
-            raise ValueError("Invalid RESP data")
+            length = int(data[1:end])
 
-        arguments.append(data.decode("utf-8"))
+            if length == -1:
+                return None, data[end + 2:]
 
-    return shlex.join(arguments)
+            if length < -1:
+                raise ValueError("Invalid bulk string length")
+
+            start = end + 2
+            finish = start + length
+
+            if len(data) < finish + 2:
+                raise ValueError("Incomplete bulk string")
+
+            if data[finish:finish + 2] != b"\r\n":
+                raise ValueError("Invalid bulk string terminator")
+
+            value = data[start:finish].decode("utf-8")
+            return value, data[finish + 2:]
+
+        if marker == b"*":
+            end = data.find(b"\r\n")
+
+            if end == -1:
+                raise ValueError("Incomplete array header")
+
+            count = int(data[1:end])
+
+            if count == -1:
+                return None, data[end + 2:]
+
+            if count < -1:
+                raise ValueError("Invalid array length")
+
+            remaining = data[end + 2:]
+            values = []
+
+            for _ in range(count):
+                value, remaining = Protocol.decode(remaining)
+                values.append(value)
+
+            return values, remaining
+
+        raise ValueError("Unknown protocol marker")

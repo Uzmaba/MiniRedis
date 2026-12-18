@@ -1,84 +1,74 @@
 
 import socket
 
-from miniredis.protocol import encode_response, read_command
+from miniredis.protocol import Protocol
 
 
 class MiniRedisClient:
-
     def __init__(self, host="127.0.0.1", port=6380):
-        self.connection = socket.create_connection((host, port))
-        self.reader = self.connection.makefile("rb")
+        self.host = host
+        self.port = port
+        self.socket = None
+        self.buffer = b""
+
+    def connect(self):
+        self.socket = socket.create_connection(
+            (self.host, self.port),
+            timeout=10
+        )
+        self.socket.settimeout(None)
+        print(f"Connected to MiniRedis at {self.host}:{self.port}")
 
     def execute(self, command):
-        parts = command.split()
+        if self.socket is None:
+            raise ConnectionError("Client is not connected")
 
-        # Encode command arguments as a RESP array.
-        request = b"*" + str(len(parts)).encode() + b"\r\n"
+        self.socket.sendall(command.encode("utf-8") + b"\n")
 
-        for part in parts:
-            data = part.encode("utf-8")
-            request += b"$" + str(len(data)).encode() + b"\r\n"
-            request += data + b"\r\n"
+        while True:
+            if self.buffer:
+                try:
+                    response, remaining = Protocol.decode(self.buffer)
+                    self.buffer = remaining
+                    return response
+                except ValueError as error:
+                    if not str(error).startswith("Incomplete"):
+                        raise
 
-        self.connection.sendall(request)
+            chunk = self.socket.recv(4096)
 
-        # Read the RESP response.
-        return self.read_response()
+            if not chunk:
+                raise ConnectionError("Server disconnected")
 
-    def read_response(self):
-        line = self.reader.readline()
-
-        if not line:
-            raise ConnectionError("Server disconnected")
-
-        if line.startswith(b"+"):
-            return line[1:].decode().strip()
-
-        if line.startswith(b":"):
-            return int(line[1:].strip())
-
-        if line.startswith(b"-"):
-            return {"error": line[1:].decode().strip()}
-
-        if line.startswith(b"$"):
-            length = int(line[1:].strip())
-
-            if length == -1:
-                return None
-
-            data = self.reader.read(length)
-            self.reader.read(2)
-            return data.decode("utf-8")
-
-        if line.startswith(b"*"):
-            count = int(line[1:].strip())
-            return [self.read_response() for _ in range(count)]
-
-        raise ValueError("Invalid RESP response")
+            self.buffer += chunk
 
     def close(self):
-        self.reader.close()
-        self.connection.close()
+        if self.socket:
+            self.socket.close()
+            self.socket = None
+
+    def run(self):
+        self.connect()
+
+        try:
+            while True:
+                command = input("MiniRedis> ").strip()
+
+                if command.upper() in ("EXIT", "QUIT"):
+                    break
+
+                if not command:
+                    continue
+
+                try:
+                    print(self.execute(command))
+                except (ConnectionError, OSError) as error:
+                    print("Connection error:", error)
+                    break
+
+        finally:
+            self.close()
 
 
 if __name__ == "__main__":
-    client = MiniRedisClient()
-
-    print("Connected to MiniRedis RESP server!")
-    print("Type EXIT to disconnect.")
-
-    try:
-        while True:
-            command = input("miniredis> ")
-
-            if command.upper() == "EXIT":
-                break
-
-            print(client.execute(command))
-
-    except (ConnectionError, OSError) as error:
-        print(f"Connection error: {error}")
-
-    finally:
-        client.close()
+    MiniRedisClient().run()

@@ -1,55 +1,41 @@
 
-import io
 import unittest
 
-from miniredis.protocol import encode_response, read_command
+from miniredis.protocol import Protocol
 
 
-class TestRESPProtocol(unittest.TestCase):
+class TestProtocol(unittest.TestCase):
 
-    def test_encode_string(self):
-        self.assertEqual(
-            encode_response("PONG"),
-            b"$4\r\nPONG\r\n"
-        )
+    def test_string(self):
+        encoded = Protocol.encode("hello")
+        decoded, remaining = Protocol.decode(encoded)
 
-    def test_encode_integer(self):
-        self.assertEqual(
-            encode_response(42),
-            b":42\r\n"
-        )
+        self.assertEqual(decoded, "hello")
+        self.assertEqual(remaining, b"")
 
-    def test_encode_none(self):
-        self.assertEqual(
-            encode_response(None),
-            b"$-1\r\n"
-        )
+    def test_integer(self):
+        encoded = Protocol.encode(42)
+        decoded, _ = Protocol.decode(encoded)
 
-    def test_encode_array(self):
-        self.assertEqual(
-            encode_response(["a", "b"]),
-            b"*2\r\n$1\r\na\r\n$1\r\nb\r\n"
-        )
+        self.assertEqual(decoded, 42)
 
-    def test_read_resp_command(self):
-        message = (
-            b"*3\r\n"
-            b"$3\r\nSET\r\n"
-            b"$4\r\nname\r\n"
-            b"$4\r\nUzma\r\n"
-        )
+    def test_null(self):
+        encoded = Protocol.encode(None)
+        decoded, _ = Protocol.decode(encoded)
 
-        reader = io.BytesIO(message)
+        self.assertIsNone(decoded)
 
-        self.assertEqual(
-            read_command(reader),
-            "SET name Uzma"
-        )
+    def test_array(self):
+        encoded = Protocol.encode(["one", "two", "three"])
+        decoded, _ = Protocol.decode(encoded)
 
-    def test_read_inline_command(self):
-        reader = io.BytesIO(b"PING\r\n")
+        self.assertEqual(decoded, ["one", "two", "three"])
 
-        self.assertEqual(read_command(reader), "PING")
+    def test_error(self):
+        encoded = Protocol.encode({"error": "Invalid command"})
+        decoded, _ = Protocol.decode(encoded)
+
+        self.assertEqual(decoded, {"error": "Invalid command"})
 
 
 if __name__ == "__main__":

@@ -3,40 +3,46 @@ import threading
 
 from flask import Flask, jsonify, render_template, request
 
-from miniredis.server import MiniRedisServer
-from miniredis.commands import CommandProcessor
+from miniredis.runtime import storage, processor
+
 
 app = Flask(__name__)
 
-# Create one shared MiniRedis server and storage engine.
-redis_server = MiniRedisServer()
-storage = redis_server.storage
-processor = redis_server.processor
+command_history = []
+history_lock = threading.Lock()
 
 
 @app.route("/")
-def dashboard():
+def index():
     return render_template("index.html")
 
 
-@app.route("/api/status")
-def status():
+@app.route("/api/stats")
+def stats():
+    info = storage.info()
+
     return jsonify({
-        "status": "Online",
-        "engine": "MiniRedis",
-        "version": "1.0",
-        "keys": len(storage.keys())
+        **info,
+        "commands_processed": processor.command_count
     })
 
 
-@app.route("/api/keys", methods=["GET"])
+@app.route("/api/keys")
 def get_keys():
+    search = request.args.get("search", "").lower()
+
+    keys = storage.keys()
+
+    if search:
+        keys = [key for key in keys if search in key.lower()]
+
     result = []
 
-    for key in storage.keys():
+    for key in keys:
         result.append({
             "key": key,
             "value": storage.get(key),
+            "type": storage.type(key),
             "ttl": storage.ttl(key)
         })
 
@@ -44,113 +50,134 @@ def get_keys():
 
 
 @app.route("/api/keys", methods=["POST"])
-def set_key():
+def add_key():
     body = request.get_json(silent=True) or {}
 
     key = body.get("key")
     value = body.get("value")
-    seconds = body.get("ttl")
+    ttl = body.get("ttl")
 
-    if not isinstance(key, str) or not key.strip():
-        return jsonify({"error": "Key cannot be empty"}), 400
-
-    if not isinstance(value, str):
-        return jsonify({"error": "Value must be text"}), 400
+    if not isinstance(key, str) or not key.strip() or value is None:
+        return jsonify({
+            "error": "A valid key and value are required"
+        }), 400
 
     try:
-        if seconds is not None and seconds != "":
-            if isinstance(seconds, bool):
-                raise ValueError()
-            seconds = int(seconds)
+        if ttl not in (None, ""):
+            ttl = int(ttl)
+
+            if ttl <= 0:
+                return jsonify({
+                    "error": "TTL must be positive"
+                }), 400
         else:
-            seconds = None
+            ttl = None
 
-        storage.set(key, value, ex=seconds)
+        result = storage.set(key, value, ttl)
 
-        return jsonify({"message": "Key saved successfully"})
+        return jsonify({"message": result})
 
     except (ValueError, TypeError):
-        return jsonify({"error": "TTL must be a whole number"}), 400
+        return jsonify({"error": "Invalid TTL"}), 400
 
 
-@app.route("/api/keys/<path:key>", methods=["DELETE"])
+@app.route("/api/keys/<key>", methods=["PUT"])
+def update_key(key):
+    body = request.get_json(silent=True) or {}
+
+    if "value" not in body:
+        return jsonify({"error": "Value is required"}), 400
+
+    storage.set(key, body["value"])
+
+    return jsonify({"message": "Key updated"})
+
+
+@app.route("/api/keys/<key>", methods=["DELETE"])
 def delete_key(key):
     deleted = storage.delete(key)
 
-    if not deleted:
-        return jsonify({"error": "Key not found"}), 404
-
-    return jsonify({"message": "Key deleted successfully"})
+    return jsonify({"deleted": deleted})
 
 
-@app.route("/api/keys/<path:key>/expire", methods=["POST"])
-def expire_key(key):
+@app.route("/api/keys/<key>/expire", methods=["POST"])
+def set_expiry(key):
     body = request.get_json(silent=True) or {}
 
     try:
-        seconds = body.get("seconds")
-
-        if isinstance(seconds, bool):
-            raise ValueError()
-
-        seconds = int(seconds)
-
-        result = storage.expire(key, seconds)
-
-        if not result:
-            return jsonify({"error": "Key not found"}), 404
-
-        return jsonify({"message": "Expiration updated"})
-
+        seconds = int(body.get("seconds"))
     except (ValueError, TypeError):
-        return jsonify({"error": "Invalid expiration time"}), 400
+        return jsonify({
+            "error": "Valid seconds are required"
+        }), 400
+
+    result = storage.expire(key, seconds)
+
+    return jsonify({
+        "success": bool(result),
+        "ttl": storage.ttl(key)
+    })
 
 
-@app.route("/api/keys/<path:key>/persist", methods=["POST"])
+@app.route("/api/keys/<key>/persist", methods=["POST"])
 def persist_key(key):
     result = storage.persist(key)
 
-    if not result:
-        return jsonify({"error": "Key does not exist or has no expiration"}), 400
-
-    return jsonify({"message": "Expiration removed"})
+    return jsonify({"success": bool(result)})
 
 
 @app.route("/api/command", methods=["POST"])
 def execute_command():
     body = request.get_json(silent=True) or {}
-    command = body.get("command")
+    command = body.get("command", "")
 
     if not isinstance(command, str) or not command.strip():
-        return jsonify({"error": "Enter a command"}), 400
+        return jsonify({"error": "Command is required"}), 400
 
     result = processor.execute(command)
 
-    if isinstance(result, dict) and "error" in result:
-        return jsonify(result), 400
+    with history_lock:
+        command_history.append({
+            "command": command,
+            "result": result
+        })
+
+        if len(command_history) > 100:
+            command_history.pop(0)
 
     return jsonify({"result": result})
 
 
-if __name__ == "__main__":
-    # Run the TCP server in the background.
-    tcp_thread = threading.Thread(
-        target=redis_server.server.serve_forever,
-        daemon=True
-    )
-    tcp_thread.start()
+@app.route("/api/history")
+def history():
+    with history_lock:
+        return jsonify(list(reversed(command_history)))
 
-    print("MiniRedis TCP server running on port 6380")
-    print("MiniRedis dashboard: http://127.0.0.1:5000")
 
+@app.route("/api/save", methods=["POST"])
+def save_database():
     try:
-        app.run(
-            host="127.0.0.1",
-            port=5000,
-            debug=False,
-            use_reloader=False
-        )
-    finally:
-        redis_server.server.shutdown()
         storage.save()
-        redis_server.server.server_close()
+
+        return jsonify({
+            "message": "Database saved successfully"
+        })
+
+    except OSError as error:
+        return jsonify({"error": str(error)}), 500
+
+
+@app.route("/api/flush", methods=["POST"])
+def flush_database():
+    storage.flushdb()
+
+    return jsonify({"message": "Database cleared"})
+
+
+if __name__ == "__main__":
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=False,
+        threaded=True
+    )
